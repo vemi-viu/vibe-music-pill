@@ -16,6 +16,7 @@ Upgrades & Bug Fixes:
 import asyncio
 import cmath
 from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import http.client
 import json
 import math
@@ -178,6 +179,8 @@ def resolve_direct_audio_fast(video_id):
     af = sd.get("adaptiveFormats", []) + sd.get("formats", [])
 
     best_url = ""
+    best_clen = 0
+    best_mime = "audio/mp4"
     best_score = -1
     for fmt in af:
         u = fmt.get("url", "")
@@ -186,6 +189,7 @@ def resolve_direct_audio_fast(video_id):
         mime = fmt.get("mimeType", "")
         itag = fmt.get("itag", 0)
         br = int(fmt.get("bitrate") or 0)
+        clen = int(fmt.get("contentLength") or 0)
         if "audio/mp4" in mime or itag in (140, 139):
             score = 1000000 + br
         elif "audio/webm" in mime or itag in (251, 250, 249):
@@ -197,6 +201,8 @@ def resolve_direct_audio_fast(video_id):
         if score > best_score:
             best_score = score
             best_url = u
+            best_clen = clen
+            best_mime = mime.split(";")[0].strip() if mime else "audio/mp4"
 
     art_bytes = b""
     thumb_url = f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
@@ -210,6 +216,8 @@ def resolve_direct_audio_fast(video_id):
     if best_url:
         entry = {
             "url": best_url,
+            "clen": best_clen,
+            "mime": best_mime,
             "title": vd.get("title") or "",
             "artist": vd.get("author") or "YouTube Music",
             "duration": float(vd.get("lengthSeconds") or 0.0),
@@ -219,6 +227,86 @@ def resolve_direct_audio_fast(video_id):
         STREAM_CACHE[video_id] = entry
         return entry
     return None
+
+
+class LocalStreamProxyHandler(BaseHTTPRequestHandler):
+    """Proxies YouTube adaptive audio streams in 512 KB bounded Range chunks over IPv4 so QMediaPlayer never hits HTTP 403!"""
+    def do_GET(self):
+        if not self.path.startswith("/stream/"):
+            self.send_error(404)
+            return
+        name = self.path.split("/stream/", 1)[1].split("?")[0]
+        vid = name.split(".")[0]
+        resolved = resolve_direct_audio_fast(vid)
+        if not resolved or not resolved.get("url"):
+            self.send_error(404)
+            return
+
+        cdn_url = resolved["url"]
+        total_len = int(resolved.get("clen") or 0)
+        mime = resolved.get("mime") or "audio/mp4"
+
+        start_byte = 0
+        end_byte = (total_len - 1) if total_len > 0 else None
+        range_hdr = self.headers.get("Range")
+        if range_hdr and range_hdr.startswith("bytes="):
+            try:
+                r_parts = range_hdr[6:].split("-")
+                if r_parts[0]:
+                    start_byte = int(r_parts[0])
+                if len(r_parts) > 1 and r_parts[1]:
+                    end_byte = int(r_parts[1])
+            except Exception:
+                pass
+
+        if total_len > 0:
+            if end_byte is None or end_byte >= total_len:
+                end_byte = total_len - 1
+            out_len = max(0, end_byte - start_byte + 1)
+            if range_hdr:
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {start_byte}-{end_byte}/{total_len}")
+            else:
+                self.send_response(200)
+            self.send_header("Content-Length", str(out_len))
+        else:
+            self.send_response(200)
+
+        self.send_header("Content-Type", mime)
+        self.send_header("Accept-Ranges", "bytes")
+        self.end_headers()
+
+        cur = start_byte
+        chunk_step = 524288
+        try:
+            while end_byte is None or cur <= end_byte:
+                c_end = min(cur + chunk_step - 1, end_byte) if end_byte is not None else (cur + chunk_step - 1)
+                req = urllib.request.Request(
+                    cdn_url,
+                    headers={"Range": f"bytes={cur}-{c_end}", "User-Agent": VR_UA},
+                )
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    data = resp.read()
+                    if not data:
+                        break
+                    self.wfile.write(data)
+                    cur += len(data)
+                    if len(data) < (c_end - (cur - len(data)) + 1) and end_byte is None:
+                        break
+        except Exception:
+            pass
+
+    def log_message(self, format, *args):
+        pass
+
+
+def start_local_stream_proxy():
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", 18767), LocalStreamProxyHandler)
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+    except Exception:
+        pass
 
 
 def search_youtube_instant(query):
@@ -753,12 +841,14 @@ class VibePillWidget(QWidget):
         PREFETCH_POOL.submit(self._resolve_direct_url, vid, url, title)
 
     def _resolve_direct_url(self, vid, page_url, fallback_title):
-        # 1. Try Ultra-Fast ANDROID_VR InnerTube Resolver (~0.0s if pre-resolved, ~0.3s cold)
+        # 1. Try Ultra-Fast ANDROID_VR InnerTube Resolver via Local Bounded-Chunk Proxy (~0.0s if pre-resolved)
         if vid:
             fast = resolve_direct_audio_fast(vid)
             if fast and fast.get("url"):
+                ext = "webm" if "webm" in fast.get("mime", "") else "m4a"
+                local_proxy_url = f"http://127.0.0.1:18767/stream/{vid}.{ext}"
                 self.stream_ready.emit(
-                    fast["url"],
+                    local_proxy_url,
                     fast.get("title") or fallback_title,
                     fast.get("artist") or "YouTube Music",
                     fast.get("art_bytes") or b"",
@@ -1251,6 +1341,7 @@ class VibePillWidget(QWidget):
 
 def main():
     ensure_windows_startup()
+    start_local_stream_proxy()
     app = QApplication(sys.argv)
     w = VibePillWidget()
     w.show()

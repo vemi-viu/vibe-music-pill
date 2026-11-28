@@ -76,9 +76,9 @@ jobs:
       - name: Publish GitHub Release (Direct Download Link)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.2.0
-          name: "🎵 Vibe Music Pill v1.2.0 (Instant InnerTube Search + Soothing Sensory Physics)"
-          body: "Ultra-optimized standalone Windows executable (`VibeMusicPill.exe`) with <0.7s Instant InnerTube Search, speculative stream pre-fetching, and soothing Dynamic Island spring animations!"
+          tag_name: v1.2.1
+          name: "🎵 Vibe Music Pill v1.2.1 (Instant InnerTube Search + Anti-403 Stream Proxy + Soothing Physics)"
+          body: "Ultra-optimized standalone Windows executable (`VibeMusicPill.exe`) with <0.7s Instant InnerTube Search, local bounded-chunk stream proxy (preventing YouTube CDN 403 drops), and soothing Dynamic Island spring animations!"
           files: dist/VibeMusicPill.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
