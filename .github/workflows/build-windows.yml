@@ -20,14 +20,52 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install dependencies
+      - name: Install dependencies & UPX compressor
         run: |
+          choco install upx -y --no-progress
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Build VibeMusicPill.exe with PyInstaller
+      - name: Strip unused Qt6 QML/3D/Quick/Pdf/Svg/Sql/Designer DLLs before packaging
+        shell: pwsh
         run: |
-          pyinstaller --noconfirm --onefile --windowed --name "VibeMusicPill" --hidden-import=yt_dlp --hidden-import=pyaudiowpatch --hidden-import=winsdk --hidden-import=PIL vibe_pill_windows.py
+          $site = python -c "import PyQt6, os; print(os.path.dirname(PyQt6.__file__))"
+          $bin = Join-Path $site "Qt6\bin"
+          if (Test-Path $bin) {
+            Get-ChildItem $bin -Filter "*.dll" | Where-Object {
+              $_.Name -match "Qt6Quick|Qt6Qml|Qt6Shader|Qt6Pdf|Qt6Svg|Qt6Sql|Qt6Designer|Qt6Test|Qt6OpenGL|opengl32sw|d3dcompiler"
+            } | Remove-Item -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Build Ultra-Slim VibeMusicPill.exe with PyInstaller + UPX
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --name "VibeMusicPill" `
+            --hidden-import=yt_dlp `
+            --hidden-import=pyaudiowpatch `
+            --hidden-import=winsdk `
+            --exclude-module=numpy `
+            --exclude-module=PIL `
+            --exclude-module=tkinter `
+            --exclude-module=unittest `
+            --exclude-module=pydoc `
+            --exclude-module=sqlite3 `
+            --exclude-module=PyQt6.QtQml `
+            --exclude-module=PyQt6.QtQuick `
+            --exclude-module=PyQt6.QtSql `
+            --exclude-module=PyQt6.QtSvg `
+            --exclude-module=PyQt6.QtTest `
+            --exclude-module=PyQt6.QtXml `
+            --exclude-module=PyQt6.QtDBus `
+            --exclude-module=PyQt6.QtDesigner `
+            --exclude-module=PyQt6.QtHelp `
+            --exclude-module=PyQt6.QtOpenGL `
+            --exclude-module=PyQt6.QtPdf `
+            vibe_pill_windows.py
+
+      - name: Check Final EXE Size
+        shell: pwsh
+        run: |
+          Get-Item dist/VibeMusicPill.exe | Select-Object Name, @{Name="SizeMB";Expression={[math]::Round($_.Length / 1MB, 2)}}
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
@@ -38,9 +76,9 @@ jobs:
       - name: Publish GitHub Release (Direct Download Link)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
-          name: "🎵 Vibe Music Pill v1.0.0 (Windows 10/11 Standalone EXE)"
-          body: "Direct 1-click standalone Windows executable (`VibeMusicPill.exe`). Just download and double-click!"
+          tag_name: v1.1.0
+          name: "🎵 Vibe Music Pill v1.1.0 (Ultra-Slim + Relevant Search Results)"
+          body: "Ultra-optimized standalone Windows executable (`VibeMusicPill.exe`) with inline relevant search results dropdown!"
           files: dist/VibeMusicPill.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

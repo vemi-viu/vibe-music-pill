@@ -1,6 +1,4 @@
 PyQt6>=6.6.0
-numpy>=1.26.0
-Pillow>=10.0.0
 pyaudiowpatch>=0.2.12.6
 winsdk>=1.0.0b10
 yt-dlp>=2024.10.0
