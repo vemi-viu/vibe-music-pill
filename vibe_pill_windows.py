@@ -84,7 +84,17 @@ def _ipv4_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
 socket.getaddrinfo = _ipv4_getaddrinfo
 
 PILL_COUNT = 28
-VR_UA = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+VISION_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+VISION_CLIENT = {
+    "clientName": "VISIONOS",
+    "clientVersion": "1.02",
+    "deviceMake": "Apple",
+    "deviceModel": "RealityDevice17,1",
+    "userAgent": VISION_UA,
+    "osName": "visionOS",
+    "osVersion": "26.5.23O471",
+    "hl": "en",
+}
 
 SEARCH_CACHE = {}
 STREAM_CACHE = {}
@@ -126,15 +136,15 @@ def get_visitor_data():
             return VISITOR_DATA
         data = _yt_post(
             "/youtubei/v1/visitor_id?prettyPrint=false",
-            {"context": {"client": {"clientName": "ANDROID_VR", "clientVersion": "1.65.10"}}},
-            {"Content-Type": "application/json", "User-Agent": VR_UA, "Connection": "keep-alive"},
+            {"context": {"client": VISION_CLIENT}},
+            {"Content-Type": "application/json", "User-Agent": VISION_UA, "Connection": "keep-alive"},
         )
         VISITOR_DATA = data.get("responseContext", {}).get("visitorData", "")
         return VISITOR_DATA
 
 
 def resolve_direct_audio_fast(video_id):
-    """Resolves direct M4A/Opus stream URL + thumbnail in ~300ms via ANDROID_VR InnerTube."""
+    """Resolves direct M4A/Opus stream URL + thumbnail in ~300ms via Apple VISIONOS InnerTube (zero 1MB cap!)."""
     if not video_id:
         return None
     cached = STREAM_CACHE.get(video_id)
@@ -143,27 +153,14 @@ def resolve_direct_audio_fast(video_id):
 
     vdata = get_visitor_data()
     payload = {
-        "context": {
-            "client": {
-                "clientName": "ANDROID_VR",
-                "clientVersion": "1.65.10",
-                "deviceMake": "Oculus",
-                "deviceModel": "Quest 3",
-                "androidSdkVersion": 32,
-                "userAgent": VR_UA,
-                "osName": "Android",
-                "osVersion": "12L",
-                "hl": "en",
-                "visitorData": vdata,
-            }
-        },
+        "context": {"client": VISION_CLIENT},
         "videoId": video_id,
         "contentCheckOk": True,
         "racyCheckOk": True,
     }
     headers = {
         "Content-Type": "application/json",
-        "User-Agent": VR_UA,
+        "User-Agent": VISION_UA,
         "Connection": "keep-alive",
     }
     if vdata:
@@ -277,13 +274,13 @@ class LocalStreamProxyHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
         cur = start_byte
-        chunk_step = 524288
+        chunk_step = 1048576
         try:
             while end_byte is None or cur <= end_byte:
                 c_end = min(cur + chunk_step - 1, end_byte) if end_byte is not None else (cur + chunk_step - 1)
                 req = urllib.request.Request(
                     cdn_url,
-                    headers={"Range": f"bytes={cur}-{c_end}", "User-Agent": VR_UA},
+                    headers={"Range": f"bytes={cur}-{c_end}", "User-Agent": VISION_UA},
                 )
                 with urllib.request.urlopen(req, timeout=5) as resp:
                     data = resp.read()
@@ -864,7 +861,7 @@ class VibePillWidget(QWidget):
                 "noplaylist": True,
                 "quiet": True,
                 "no_warnings": True,
-                "extractor_args": {"youtube": {"player_client": ["android_vr"]}},
+                "extractor_args": {"youtube": {"player_client": ["visionos"]}},
             }
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 info = ydl.extract_info(page_url, download=False)
